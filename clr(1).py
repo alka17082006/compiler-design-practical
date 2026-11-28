@@ -1,311 +1,221 @@
-from collections import defaultdict, deque
-
-grammar = {}
-productions = []
-
-non_terminals = set()
-terminals = set()
-
-FIRST = defaultdict(set)
-
-states = []
-transitions = {}
-
-ACTION = {}
-GOTO = {}
-
-
-def is_nt(c):
+def is_nt(c, non_terminals):
     return c in non_terminals
 
-
-# FIRST of a sequence of symbols
-def first_sequence(sequence):
+def first_sequence(sequence, first, non_terminals):
     result = set()
     nullable = True
-
     for c in sequence:
-        current = FIRST[c] if is_nt(c) else {c}
-
+        current = first[c] if is_nt(c, non_terminals) else {c}
         result.update(current - {"#"})
-
         if "#" not in current:
             nullable = False
             break
-
     if nullable:
         result.add("#")
-
     return result
 
-
-# Calculate FIRST sets
-def find_first():
+def find_first(grammar, non_terminals):
+    first = {nt: set() for nt in non_terminals}
     changed = True
-
     while changed:
         changed = False
-
         for A, rules in grammar.items():
             for rhs in rules:
-                current = first_sequence(rhs)
-
-                before = len(FIRST[A])
-                FIRST[A].update(current)
-
-                if len(FIRST[A]) != before:
+                current = first_sequence(rhs, first, non_terminals)
+                before = len(first[A])
+                first[A].update(current)
+                if len(first[A]) != before:
                     changed = True
+    return first
 
-
-# CLR(1) CLOSURE
-# Item = (production_number, dot_position, lookahead)
-def closure(items):
+def closure(items, productions, non_terminals, first):
     items = set(items)
-
     changed = True
-
     while changed:
         changed = False
-
         for p, dot, lookahead in list(items):
-            lhs, rhs = productions[p]
-
-            if dot < len(rhs):
-                B = rhs[dot]
-
-                if is_nt(B):
-                    beta = rhs[dot + 1 :] + lookahead
-
-                    lookaheads = first_sequence(beta) - {"#"}
-
-                    for i, (A, rule) in enumerate(productions):
-                        if A == B:
-                            for a in lookaheads:
-                                item = (i, 0, a)
-
-                                if item not in items:
-                                    items.add(item)
-                                    changed = True
-
+            rhs = productions[p][1]
+            if dot >= len(rhs):
+                continue
+            B = rhs[dot]
+            if not is_nt(B, non_terminals):
+                continue
+            beta = rhs[dot + 1:] + lookahead
+            lookaheads = first_sequence(beta, first, non_terminals) - {"#"}
+            for i, (A, _) in enumerate(productions):
+                if A != B:
+                    continue
+                for a in lookaheads:
+                    item = (i, 0, a)
+                    if item not in items:
+                        items.add(item)
+                        changed = True
     return frozenset(items)
 
-
-# GOTO operation
-def go_to(items, symbol):
+def go_to(items, symbol, productions, non_terminals, first):
     moved = set()
-
     for p, dot, lookahead in items:
-        lhs, rhs = productions[p]
-
+        rhs = productions[p][1]
         if dot < len(rhs) and rhs[dot] == symbol:
             moved.add((p, dot + 1, lookahead))
+    return closure(moved, productions, non_terminals, first) if moved else frozenset()
 
-    return closure(moved) if moved else frozenset()
-
-
-# Build canonical LR(1) collection
-def build_states():
-    initial = closure({(0, 0, "$")})
-
-    states.append(initial)
+def build_states(productions, non_terminals, terminals, first):
+    initial = closure({(0, 0, "$")}, productions, non_terminals, first)
+    states = [initial]
     state_map = {initial: 0}
-
-    queue = deque([0])
-
+    transitions = {}
+    queue = [0]
     symbols = sorted(non_terminals | terminals)
-
     while queue:
-        i = queue.popleft()
-
+        i = queue.pop(0)
         for symbol in symbols:
-            next_state = go_to(states[i], symbol)
-
+            next_state = go_to(states[i], symbol, productions, non_terminals, first)
             if not next_state:
                 continue
-
             if next_state not in state_map:
                 state_map[next_state] = len(states)
                 states.append(next_state)
                 queue.append(state_map[next_state])
-
             transitions[(i, symbol)] = state_map[next_state]
+    return states, transitions
 
-
-# Add ACTION entry
-def add_action(key, value):
-    if key in ACTION and ACTION[key] != value:
+def add_action(action, key, value):
+    if key in action and action[key] != value:
         return False
-
-    ACTION[key] = value
+    action[key] = value
     return True
 
-
-# Construct CLR(1) parsing table
-def build_table():
+def build_table(states, transitions, productions, non_terminals, terminals):
+    action = {}
+    goto_table = {}
     for i, items in enumerate(states):
-
-        # SHIFT entries
         for symbol in terminals:
             if (i, symbol) in transitions:
-                j = transitions[(i, symbol)]
-
-                if not add_action((i, symbol), ("s", j)):
-                    return False
-
-        # GOTO entries
+                if not add_action(action, (i, symbol), ("s", transitions[(i, symbol)])):
+                    return None, None
         for symbol in non_terminals:
             if (i, symbol) in transitions:
-                GOTO[(i, symbol)] = transitions[(i, symbol)]
-
-        # REDUCE and ACCEPT entries
+                goto_table[(i, symbol)] = transitions[(i, symbol)]
         for p, dot, lookahead in items:
-            lhs, rhs = productions[p]
+            rhs = productions[p][1]
+            if dot != len(rhs):
+                continue
+            if p == 0:
+                if not add_action(action, (i, "$"), ("acc", 0)):
+                    return None, None
+            elif not add_action(action, (i, lookahead), ("r", p)):
+                return None, None
+    return action, goto_table
 
-            if dot == len(rhs):
-
-                if p == 0:
-                    if not add_action((i, "$"), ("acc", 0)):
-                        return False
-
-                else:
-                    if not add_action((i, lookahead), ("r", p)):
-                        return False
-
-    return True
-
-
-# Display canonical LR(1) items
-def display_states():
+def display_states(states, productions):
     print("\nCANONICAL LR(1) ITEM COLLECTION")
-
     for i, items in enumerate(states):
         print(f"\nI{i}:")
-
         for p, dot, lookahead in sorted(items):
             lhs, rhs = productions[p]
+            print(f"  [{lhs} -> {rhs[:dot]}.{rhs[dot:]}, {lookahead}]")
 
-            rule = rhs[:dot] + "." + rhs[dot:]
-
-            print(f"  [{lhs} -> {rule}, {lookahead}]")
-
-
-# Display parsing table
-def display_table():
+def display_table(action, goto_table):
     print("\nACTION TABLE")
-
-    for key, value in sorted(ACTION.items()):
+    for key, value in sorted(action.items()):
         print(f"ACTION[{key[0]}, {key[1]}] = {value}")
-
     print("\nGOTO TABLE")
-
-    for key, value in sorted(GOTO.items()):
+    for key, value in sorted(goto_table.items()):
         print(f"GOTO[{key[0]}, {key[1]}] = {value}")
 
-
-# Parse input string
-def parse_string(text):
+def parse_string(text, productions, action, goto_table):
     stack = [0]
-
-    text += "$"
+    text = text.replace(" ", "") + "$"
     index = 0
-
     print("\nSTACK\t\tINPUT\t\tACTION")
-
     while True:
         state = stack[-1]
         symbol = text[index]
-
-        operation = ACTION.get((state, symbol))
-
+        operation = action.get((state, symbol))
         if operation is None:
-            print("REJECTED")
+            print(f"{stack}\t\t{text[index:]}\t\tREJECTED")
             return
-
         kind, value = operation
-
         if kind == "s":
             stack.append(value)
             index += 1
-
             description = f"SHIFT {value}"
-
         elif kind == "r":
             lhs, rhs = productions[value]
-
             for _ in range(len(rhs)):
                 stack.pop()
-
-            next_state = GOTO.get((stack[-1], lhs))
-
+            next_state = goto_table.get((stack[-1], lhs))
             if next_state is None:
-                print("REJECTED")
+                print(f"{stack}\t\t{text[index:]}\t\tREJECTED")
                 return
-
             stack.append(next_state)
-
             description = f"REDUCE {lhs} -> {rhs or '#'}"
-
         else:
-            print("ACCEPTED")
+            print(f"{stack}\t\t{text[index:]}\t\tACCEPTED")
             return
+        print(f"{stack}\t\t{text[index:]}\t\t{description}")
 
-        print(stack, "\t", text[index:], "\t", description)
-
-
-def main():
-    n = int(input("Enter number of productions: "))
-
-    print("Enter productions (example: S -> CC):")
-
+def read_grammar():
+    try:
+        n = int(input("Enter number of productions: "))
+    except ValueError:
+        print("Invalid number of productions.")
+        return None, None, None, None
+    if n <= 0:
+        print("Number of productions must be positive.")
+        return None, None, None, None
+    grammar = {}
+    non_terminals = set()
     start = None
-
+    print("Enter productions (example: S -> CC):")
     for _ in range(n):
         line = input().replace(" ", "")
-        lhs, rhs = line.split("->")
-
+        if "->" not in line:
+            print("Invalid production format. Use '->'.")
+            return None, None, None, None
+        lhs, rhs = line.split("->", 1)
+        if not lhs or not rhs:
+            print("Invalid production format.")
+            return None, None, None, None
         if start is None:
             start = lhs
-
         non_terminals.add(lhs)
-
         for rule in rhs.split("|"):
-            rule = "" if rule == "#" else rule
-
-            grammar.setdefault(lhs, []).append(rule)
-
+            if not rule:
+                print("Invalid empty alternative.")
+                return None, None, None, None
+            grammar.setdefault(lhs, []).append("" if rule == "#" else rule)
+    productions = [("@", start)]
+    non_terminals.add("@")
     for lhs, rules in grammar.items():
         for rhs in rules:
             productions.append((lhs, rhs))
-
-    # Augmented grammar
-    productions.insert(0, ("@", start))
-    non_terminals.add("@")
-
-    # Identify terminals
-    for lhs, rhs in productions:
+    terminals = set()
+    for _, rhs in productions:
         for c in rhs:
-            if not is_nt(c):
+            if not is_nt(c, non_terminals):
                 terminals.add(c)
+    return grammar, productions, non_terminals, terminals
 
-    find_first()
-
+def main():
+    grammar, productions, non_terminals, terminals = read_grammar()
+    if grammar is None:
+        return
+    first = find_first(grammar, non_terminals)
     print("\nFIRST SETS:")
     for A in grammar:
-        print(f"FIRST({A}) = {FIRST[A]}")
-
-    build_states()
-    display_states()
-
-    if not build_table():
+        print(f"FIRST({A}) = {{ {', '.join(sorted(first[A]))} }}")
+    states, transitions = build_states(productions, non_terminals, terminals, first)
+    display_states(states, productions)
+    action, goto_table = build_table(states, transitions, productions, non_terminals, terminals)
+    if action is None:
         print("\nGrammar is NOT CLR(1): conflict detected.")
         return
-
     print("\nGrammar is CLR(1).")
-    display_table()
-
+    display_table(action, goto_table)
     text = input("\nEnter input string: ")
-    parse_string(text)
-
+    parse_string(text, productions, action, goto_table)
 
 if __name__ == "__main__":
     main()
