@@ -25,7 +25,6 @@ A collection of Compiler Design lab practicals covering fundamental parsing tech
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/DivyankBaluni/Compiler-Design-Practicals.git
    ```
 
 2. Open the project folder in Visual Studio Code.
