@@ -20,18 +20,7 @@ A collection of Compiler Design lab practicals covering fundamental parsing tech
 - Visual Studio Code (recommended)
 - Git for version control
 
-##  Getting Started
 
-1. Clone the repository:
-
-   ```bash
-   ```
-
-2. Open the project folder in Visual Studio Code.
-
-3. Navigate to the practical you want to execute.
-
-4. Run the corresponding implementation.
 
 ##  Repository Structure
 
