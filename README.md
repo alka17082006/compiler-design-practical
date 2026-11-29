@@ -63,4 +63,4 @@ These practicals are developed for academic learning and Compiler Design laborat
 
 ---
 
-**Repository:** [Compiler-Design-Practicals](https://github.com/divyankbaluni/Compiler-Design-Practicals)
+**Repository:** [Compiler-Design-Practicals]
